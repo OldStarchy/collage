@@ -312,6 +312,37 @@ function say(text) {
   clearTimeout(msgT); msgT = setTimeout(() => $('msg').hidden = true, 3500);
 }
 
+/* Image encoding, done in a worker with a main-thread fallback */
+const jobs = new Map();
+let coder = null, jobId = 0;
+try {
+  const code = `onmessage = async ({data: {id, bmp, type}}) => {
+    try {
+      const cv = new OffscreenCanvas(bmp.width, bmp.height);
+      cv.getContext('2d', {willReadFrequently: true}).drawImage(bmp, 0, 0); bmp.close();
+      postMessage({id, blob: await cv.convertToBlob({type, quality: .93})});
+    } catch { postMessage({id}); }
+  }`;
+  coder = new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
+  coder.onmessage = e => { jobs.get(e.data.id)?.(e.data.blob); jobs.delete(e.data.id); };
+  coder.onerror = () => { coder = null; jobs.forEach(done => done()); jobs.clear(); };
+} catch {}
+async function encode(cv, type) {
+  if (coder) {
+    try {
+      const bmp = await createImageBitmap(cv), id = ++jobId;
+      const b = await new Promise(res => {
+        jobs.set(id, res); setTimeout(res, 20000);
+        coder.postMessage({id, bmp, type}, [bmp]);
+      });
+      if (b?.size) return b;
+    } catch {}
+  }
+  const [head, data] = cv.toDataURL(type, .93).split(',');
+  if (!data) return null;
+  return new Blob([Uint8Array.from(atob(data), ch => ch.charCodeAt(0))], {type: head.slice(5, head.indexOf(';'))});
+}
+
 /* Photos in */
 async function decode(blob) {
   try { return await createImageBitmap(blob, {imageOrientation: 'from-image'}); }
@@ -330,7 +361,7 @@ async function intake(file) {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   images.set(id, await createImageBitmap(cv).catch(() => cv));
   const alpha = /png|webp|gif/.test(file.type);
-  cv.toBlob(b => b && store('readwrite', s => s.put(b, 'img:' + id)), alpha ? 'image/png' : 'image/jpeg', .92);
+  encode(cv, alpha ? 'image/png' : 'image/jpeg').then(b => b && store('readwrite', s => s.put(b, 'img:' + id))).catch(() => {});
   return {id, x: .5, y: .5, z: 1, r: 0};
 }
 async function addFiles(list, first = -1) {
@@ -488,17 +519,6 @@ let blob = null, outUrl = '', job = 0, building = null, about = '', busy = false
 function info() {
   const n = visible().filter(t => !t).length;
   $('outInfo').textContent = [about, n ? `${n} empty ${n > 1 ? 'tiles are' : 'tile is'} left blank.` : ''].filter(Boolean).join(' ');
-}
-/* Encodes with toBlob, then with toDataURL if toBlob gives nothing within 6 seconds */
-async function encode(cv, type) {
-  const b = await new Promise(res => {
-    setTimeout(res, 6000, null);
-    try { cv.toBlob(res, type, .93); } catch { res(null); }
-  });
-  if (b?.size) return b;
-  const [head, data] = cv.toDataURL(type, .93).split(',');
-  if (!data) return null;
-  return new Blob([Uint8Array.from(atob(data), ch => ch.charCodeAt(0))], {type: head.slice(5, head.indexOf(';'))});
 }
 async function build() {
   const me = ++job, type = $('fmt').value, want = +$('size').value;

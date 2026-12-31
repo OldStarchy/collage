@@ -25,12 +25,14 @@ button:disabled{opacity:.4;cursor:default}
 
 <style>
 header{display:flex;align-items:center;gap:8px;padding:10px 16px}
-h1{font-size:22px;line-height:1.05;margin:0 auto 0 0;font-weight:700}
+h1{font-size:22px;line-height:1.05;white-space:nowrap;margin:0 auto 0 0;font-weight:700}
 header .ic{width:44px;padding:0;display:grid;place-items:center;background:var(--panel)}
 .ic svg{width:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:400px){header{gap:6px}h1{font-size:19px}#export{padding:0 12px}}
 </style>
 <header>
   <h1>Photo grid</h1>
+  <button class="ic" id="help" aria-label="How to use this app"><svg viewBox="0 0 24 24"><path d="M8 8.5a4 4 0 1 1 6 3.5c-1.4.8-2 1.6-2 3M12 19.5v.01"/></svg></button>
   <button class="ic" id="undo" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-3" transform="translate(0 -2)"/></svg></button>
   <button class="ic" id="redo" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 5 5 5-5 5M20 10H10a6 6 0 0 0 0 12h3" transform="translate(0 -2)"/></svg></button>
   <button class="hot" id="export">Save</button>
@@ -127,6 +129,23 @@ dialog .row{margin-top:12px}dialog p{margin:0;font-size:15px}
   </div>
   <div class="row two"><button id="close">Back</button><button class="hot" id="save">Save image</button></div>
 </dialog>
+<style>
+#spot,#guide{position:fixed;z-index:20}
+#spot{pointer-events:none;border-radius:14px;outline:4px solid #fff;box-shadow:0 0 0 200vmax #2b0713b3;transition:left .2s,top .2s,width .2s,height .2s}
+#guide{z-index:21;width:min(340px,calc(100vw - 24px));background:var(--panel);border-radius:18px;padding:16px;box-shadow:0 8px 30px #0006}
+#guide h2{margin:0;padding-right:44px;font-size:20px;line-height:1.2;outline:0}
+#guide p{margin:6px 0 14px}
+#guide .row{flex-wrap:nowrap}#guideAt{margin-right:auto;font-size:15px}
+#guideX{position:absolute;top:6px;right:6px;width:44px;padding:0;background:none;display:grid;place-items:center}
+#guideX svg{width:20px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+</style>
+<div id="spot" hidden></div>
+<div id="guide" role="dialog" aria-labelledby="guideT" aria-describedby="guideP" hidden>
+  <h2 id="guideT" tabindex="-1"></h2>
+  <p id="guideP"></p>
+  <div class="row"><span id="guideAt"></span><button id="guideBack">Back</button><button class="hot" id="guideNext">Next</button></div>
+  <button id="guideX" aria-label="Close guide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+</div>
 <input type="file" id="file" accept="image/*" multiple hidden>
 
 <script>
@@ -285,6 +304,7 @@ function sync() {
   const n = v.filter(Boolean).length;
   $('undo').disabled = at < 1; $('redo').disabled = at >= hist.length - 1;
   $('export').disabled = $('clear').disabled = !n; $('shuffle').disabled = n < 2;
+  placeGuide();
 }
 let msgT;
 function say(text) {
@@ -325,7 +345,7 @@ async function addFiles(list, first = -1) {
     try { S.tiles[slot] = await intake(f); last = slot; draw(); } catch { bad++; if (slot >= 0 && last < 0) first = S.tiles[slot] ? -1 : slot; }
   }
   for (let i = 0; i < S.tiles.length; i++) S.tiles[i] ||= null;
-  if (last >= 0) commit();
+  if (last >= 0) { commit(); if (guideAt === 0) { sel = last; showGuide(1); } }
   draw();
   const notes = [];
   if (bad) notes.push(`${bad} couldn’t be opened in this browser.`);
@@ -498,7 +518,7 @@ async function build() {
   $('outInfo').textContent = 'This device couldn’t create the image. Reload the page and try again; your collage will still be here.';
 }
 const rebuild = () => building = build();
-$('export').onclick = () => { sel = -1; moving = false; sync(); $('dlg').showModal(); rebuild(); };
+$('export').onclick = () => { closeGuide(); sel = -1; moving = false; sync(); $('dlg').showModal(); rebuild(); };
 $('size').onchange = $('fmt').onchange = rebuild;
 $('close').onclick = () => $('dlg').close();
 $('save').onclick = async () => {
@@ -517,6 +537,58 @@ $('save').onclick = async () => {
     $('outInfo').textContent = `The image wasn’t saved (${e?.message || 'unknown error'}). Try again, or press and hold the image.`;
   } finally { busy = false; }
 };
+
+/* Guided tour: `on` is the element to highlight, `clear` the area the card stays out of */
+const photoTile = () => sel >= 0 ? sel : visible().findIndex(Boolean);
+const tileEl = i => $('tiles').children[Math.max(0, i)];
+const GUIDE = [
+  {title: 'Add a photo', on: () => visible().includes(null) ? tileEl(visible().indexOf(null)) : $('sheet'), clear: 'sheet',
+    text: () => visible().includes(null) ? 'Tap an empty square to add a photo. You can pick several at once to fill more squares.' : 'Every square has a photo. Add a row or column to make room for more.'},
+  {title: 'Position it', on: () => tileEl(photoTile()), clear: 'sheet', photo: true,
+    text: () => photoTile() < 0 ? 'Once a square has a photo, drag to move it and pinch to zoom.' : 'Drag the photo to move it, and pinch or scroll to zoom. Try it now.'},
+  {title: 'Swap and adjust', on: () => $('panel'), clear: 'panel', photo: true,
+    text: () => (photoTile() < 0 ? 'Tap any photo to see its tools here. ' : 'These are the tools for the selected photo. ') + 'You can swap it with another square, rotate, replace or remove it.'},
+  {title: 'Change the grid', on: () => $('panel'), clear: 'panel',
+    text: () => 'With no photo selected, you can set the rows, columns, shape, spacing, border, corners and background here. Scroll for more.'},
+  {title: 'Save your collage', on: () => $('export'), clear: 'export',
+    text: () => 'When you’re happy with it, tap Save to choose a size and get the image.'}
+];
+let guideAt = -1;
+function showGuide(i) {
+  guideAt = i; moving = false;
+  sel = GUIDE[i].photo ? photoTile() : -1;
+  $('panel').scrollTop = 0;
+  $('guideT').textContent = GUIDE[i].title;
+  $('guideAt').textContent = `${i + 1} of ${GUIDE.length}`;
+  $('guideBack').hidden = !i;
+  $('guideNext').textContent = i === GUIDE.length - 1 ? 'Finish' : 'Next';
+  sync();
+  $('guideT').focus({preventScroll: true});
+}
+function closeGuide() {
+  if (guideAt < 0) return;
+  guideAt = -1; placeGuide(); $('help').focus();
+}
+function placeGuide() {
+  const g = GUIDE[guideAt], card = $('guide'), spot = $('spot');
+  card.hidden = spot.hidden = !g || moving;
+  if (card.hidden) return;
+  $('guideP').textContent = g.text();
+  const t = g.on().getBoundingClientRect(), a = $(g.clear).getBoundingClientRect();
+  const inset = g.clear === 'panel' ? -6 : 4;
+  Object.assign(spot.style, {left: t.left - inset + 'px', top: t.top - inset + 'px', width: t.width + 2 * inset + 'px', height: t.height + 2 * inset + 'px'});
+  const w = card.offsetWidth, h = card.offsetHeight, pad = 12, maxX = innerWidth - w - pad, maxY = innerHeight - h - pad;
+  const cx = clamp(a.left + a.width / 2 - w / 2, pad, Math.max(pad, maxX)), cy = clamp(t.top, pad, Math.max(pad, maxY));
+  const [x, y] = [[cx, a.bottom + pad], [cx, a.top - h - pad], [a.right + pad, cy], [a.left - w - pad, cy]]
+    .find(([x, y]) => x >= pad && x <= maxX && y >= pad && y <= maxY) || [cx, Math.max(pad, maxY)];
+  card.style.left = x + 'px'; card.style.top = y + 'px';
+}
+$('help').onclick = () => showGuide(0);
+$('guideBack').onclick = () => showGuide(guideAt - 1);
+$('guideNext').onclick = () => guideAt === GUIDE.length - 1 ? closeGuide() : showGuide(guideAt + 1);
+$('guideX').onclick = closeGuide;
+addEventListener('keydown', e => { if (e.key === 'Escape' && guideAt >= 0) { e.stopImmediatePropagation(); closeGuide(); } }, true);
+addEventListener('resize', () => placeGuide());
 
 /* Start */
 const ro = new ResizeObserver(layout);

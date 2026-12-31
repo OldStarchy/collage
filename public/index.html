@@ -65,6 +65,8 @@ header .ic{width:44px;padding:0;display:grid;place-items:center;background:var(-
 .sl{display:grid;grid-template-columns:84px 1fr;align-items:center;gap:10px}
 input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--hot);cursor:pointer}
 .sl select{width:100%}
+#bgs{display:grid;grid-template-columns:repeat(6,44px);justify-content:space-between;align-items:center;gap:10px 0}
+#bgs label{grid-column:1/5}#bgs input{grid-column:5/7;justify-self:end}
 .sw{width:44px;padding:0;border:2px solid light-dark(#0003,#fff5);border-radius:50%}
 .sw[aria-pressed=true]{outline:3px solid var(--hot);outline-offset:2px}
 #panel .num{grid-template-columns:64px minmax(0,1fr) 60px 44px;gap:8px}
@@ -94,7 +96,9 @@ input[type=color]{width:64px;height:44px;border:0;border-radius:12px;background:
     <div class="sl num"><label for="radius">Corners</label><input type="range" id="radius" min="0" max="50" step="1">
       <input type="number" id="radiusNum" min="0" max="50" step="1" inputmode="decimal" aria-label="Corners, percent of tile size">
       <button class="reset" id="radiusReset" aria-label="Reset corners"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10a8 8 0 1 1-.5 4"/></svg></button></div>
-    <div class="row" id="bgs" role="group" aria-label="Background colour"><span style="width:100%">Background</span></div>
+    <div id="bgs" role="group" aria-label="Background colour">
+      <label for="bg">Background</label><input type="color" id="bg" aria-label="Custom background colour">
+    </div>
     <div class="row two"><button id="shuffle">Shuffle photos</button><button id="clear">Remove all</button></div>
     <p>Your photos stay in this browser and aren’t uploaded.</p>
   </section>
@@ -130,7 +134,10 @@ dialog .row{margin-top:12px}dialog p{margin:0;font-size:15px}
 const $ = id => document.getElementById(id);
 const MAX = 6, SOURCE_PX = 2048;
 const PINKS = ['#ffd9e4','#f8a9c0','#ff7fab','#ffb3c9','#fde4ec','#f48fb0','#ff9dbd','#ffc9d9','#f9b7ca'];
-const BGS = [['White','#ffffff'],['Black','#111111'],['Cream','#fff4dc'],['Pink','#f58fb0']];
+const BGS = [
+  ['Red','#ff0000'], ['Yellow','#ffff00'], ['Green','#159d53'], ['Blue','#0000ff'], ['Pink','#ffc0cb'], ['Orange','#ffa500'],
+  ['Black','#000000'], ['Purple','#800080'], ['White','#ffffff'], ['Brown','#b25c3d'], ['Teal','#01a9a8'], ['Grey','#c7d0d8']
+];
 const blank = () => ({cols:3, rows:3, gap:1.5, margin:1.5, radius:0, bg:'#ffffff', ratio:'tiles', tiles:[]});
 
 let S = blank(), sel = -1, moving = false, target = -1;
@@ -245,11 +252,10 @@ function layout() {
 /* Controls reflect state */
 BGS.forEach(([n, c]) => {
   const b = document.createElement('button');
-  b.className = 'sw'; b.style.background = c; b.dataset.c = c; b.setAttribute('aria-label', n);
+  b.className = 'sw'; b.style.background = c; b.dataset.c = c; b.setAttribute('aria-label', n); b.title = n;
   b.onclick = () => { S.bg = c; commit(); draw(); };
   $('bgs').append(b);
 });
-$('bgs').insertAdjacentHTML('beforeend', '<input type="color" id="bg" aria-label="Custom background colour">');
 
 function sync() {
   const v = visible(), t = v[sel];

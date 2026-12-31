@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Photo grid collage</title>
+<meta name="description" content="Make a photo grid collage in your browser: add photos, crop and arrange them, then save the image.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffcfde,#34111f);--panel:light-dark(#fff,#1f0a13);--ink:light-dark(#2b0f1a,#ffe6ee);--soft:light-dark(#ffe9f0,#43182a);--hot:light-dark(#d60f5a,#ff6a9c);--onhot:light-dark(#fff,#2b0713)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Gabarito,system-ui,sans-serif;overflow:hidden;display:grid;grid-template:auto minmax(200px,1fr) 276px/minmax(0,1fr)}
+button,select,input{font:inherit;color:inherit}
+button,select{min-height:44px;border:0;border-radius:12px;background:var(--soft);padding:0 16px;cursor:pointer;font-weight:500}
+button:disabled{opacity:.4;cursor:default}
+.hot{background:var(--hot);color:var(--onhot);font-weight:700}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+@media(min-width:760px){body{grid-template:auto minmax(0,1fr)/minmax(0,1fr) 372px}header{grid-column:1/-1}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;align-items:center;gap:8px;padding:10px 16px}
+h1{font-size:22px;line-height:1.05;margin:0 auto 0 0;font-weight:700}
+header .ic{width:44px;padding:0;display:grid;place-items:center;background:var(--panel)}
+.ic svg{width:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<header>
+  <h1>Photo grid</h1>
+  <button class="ic" id="undo" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-3" transform="translate(0 -2)"/></svg></button>
+  <button class="ic" id="redo" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 5 5 5-5 5M20 10H10a6 6 0 0 0 0 12h3" transform="translate(0 -2)"/></svg></button>
+  <button class="hot" id="export">Save</button>
+</header>
+
+<style>
+#stage{position:relative;display:grid;place-items:center;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#sheet{position:relative;box-shadow:0 10px 30px #5a062540}
+#sheet canvas{display:block;width:100%;height:100%}
+#tiles button{position:absolute;padding:0;min-height:0;background:none;border-radius:0;touch-action:none;-webkit-touch-callout:none}
+#tiles .empty{display:grid;place-items:center;color:#7d0a37}
+#tiles .empty::before{content:"";width:min(34%,34px);aspect-ratio:1;background:linear-gradient(currentColor,currentColor) 50%/100% 3px no-repeat,linear-gradient(currentColor,currentColor) 50%/3px 100% no-repeat}
+#tiles .full{cursor:grab}
+#tiles .sel{outline:4px solid var(--hot);outline-offset:0;z-index:2}
+#tiles.moving button:not(.sel){box-shadow:inset 0 0 0 3px #fff,inset 0 0 0 6px var(--hot);cursor:pointer}
+#tiles .over{box-shadow:inset 0 0 0 6px var(--hot)}
+#msg{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);background:var(--ink);color:var(--panel);padding:8px 14px;border-radius:12px;font-size:15px;z-index:5;pointer-events:none}
+</style>
+<main id="stage">
+  <div id="sheet"><canvas id="view"></canvas><div id="tiles"></div></div>
+  <div id="msg" role="status" hidden></div>
+</main>
+
+<style>
+#panel{background:var(--panel);overflow-y:auto;padding:16px;border-radius:20px 20px 0 0}
+#panel section{display:grid;gap:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row.two>*{flex:1 1 130px}
+.step{display:flex;align-items:center;justify-content:space-between;background:var(--soft);border-radius:12px}
+.step button{width:44px;padding:0;font-size:22px;flex:none}
+.step output{text-align:center;white-space:nowrap}
+.sl{display:grid;grid-template-columns:84px 1fr;align-items:center;gap:10px}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--hot);cursor:pointer}
+.sl select{width:100%}
+.sw{width:44px;padding:0;border:2px solid light-dark(#0003,#fff5);border-radius:50%}
+.sw[aria-pressed=true]{outline:3px solid var(--hot);outline-offset:2px}
+input[type=color]{width:64px;height:44px;border:0;border-radius:12px;background:var(--soft);padding:6px;cursor:pointer}
+#panel p{margin:0;font-size:15px}
+@media(min-width:760px){#panel{border-radius:20px 0 0 0;padding:22px}}
+</style>
+<aside id="panel">
+  <section id="gridTools" aria-label="Grid settings">
+    <button class="hot" id="add">Add photos</button>
+    <div class="row two">
+      <div class="step"><button id="colsDown" aria-label="Fewer columns">−</button><output id="colsOut"></output><button id="colsUp" aria-label="More columns">+</button></div>
+      <div class="step"><button id="rowsDown" aria-label="Fewer rows">−</button><output id="rowsOut"></output><button id="rowsUp" aria-label="More rows">+</button></div>
+    </div>
+    <label class="sl">Shape<select id="ratio">
+      <option value="tiles">Square tiles</option><option value="1">Square, 1:1</option><option value="0.8">Portrait, 4:5</option><option value="0.5625">Story, 9:16</option><option value="1.5">Landscape, 3:2</option></select></label>
+    <label class="sl">Spacing<input type="range" id="gap" min="0" max="6" step="0.1"></label>
+    <label class="sl">Border<input type="range" id="margin" min="0" max="10" step="0.1"></label>
+    <label class="sl">Corners<input type="range" id="radius" min="0" max="50" step="1"></label>
+    <div class="row" id="bgs" role="group" aria-label="Background colour"><span style="width:100%">Background</span></div>
+    <div class="row two"><button id="shuffle">Shuffle photos</button><button id="clear">Remove all</button></div>
+    <p>Your photos stay in this browser and aren’t uploaded.</p>
+  </section>
+  <section id="photoTools" aria-label="Photo settings" hidden>
+    <p id="hint"></p>
+    <label class="sl">Zoom<input type="range" id="zoom" min="1" max="5" step="0.01"></label>
+    <div class="row two"><button id="move">Swap places</button><button id="rotate">Rotate</button><button id="replace">Replace</button><button id="remove">Remove</button></div>
+    <button class="hot" id="done">Done</button>
+  </section>
+</aside>
+
+<style>
+dialog{border:0;border-radius:20px;background:var(--panel);color:var(--ink);padding:18px;width:min(440px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
+dialog::backdrop{background:#2b0713b3}
+dialog h2{margin:0 0 12px;font-size:22px;line-height:1.1}
+dialog img{display:block;max-width:100%;max-height:42dvh;margin:0 auto 12px;box-shadow:0 2px 12px #0004}
+dialog .row{margin-top:12px}dialog p{margin:0;font-size:15px}
+</style>
+<dialog id="dlg" aria-labelledby="dlgT">
+  <h2 id="dlgT">Save your collage</h2>
+  <img id="out" alt="Finished collage">
+  <p id="outInfo" role="status"></p>
+  <div class="row two">
+    <select id="size" aria-label="Image size"><option value="1080">1080 px</option><option value="1920" selected>1920 px</option><option value="3000">3000 px</option><option value="4096">4096 px</option></select>
+    <select id="fmt" aria-label="File type"><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select>
+  </div>
+  <div class="row two"><button id="close">Back</button><button class="hot" id="save">Save image</button></div>
+</dialog>
+<input type="file" id="file" accept="image/*" multiple hidden>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const MAX = 6, SOURCE_PX = 2048;
+const PINKS = ['#ffd9e4','#f8a9c0','#ff7fab','#ffb3c9','#fde4ec','#f48fb0','#ff9dbd','#ffc9d9','#f9b7ca'];
+const BGS = [['White','#ffffff'],['Black','#111111'],['Cream','#fff4dc'],['Pink','#f58fb0']];
+const blank = () => ({cols:3, rows:3, gap:1.5, margin:1.5, radius:0, bg:'#ffffff', ratio:'tiles', tiles:[]});
+
+let S = blank(), sel = -1, moving = false, target = -1;
+let hist = [], at = -1;
+const images = new Map();
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const count = () => S.cols * S.rows;
+const visible = () => Array.from({length: count()}, (_, i) => S.tiles[i] || null);
+
+/* Storage: one IndexedDB store holding the layout and each photo's blob */
+const dbReady = new Promise(res => {
+  try {
+    const r = indexedDB.open('photo-grid', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => res(null);
+  } catch { res(null); }
+});
+async function store(mode, fn) {
+  const db = await dbReady;
+  if (!db) return;
+  return new Promise(res => {
+    try {
+      const tx = db.transaction('kv', mode), rq = fn(tx.objectStore('kv'));
+      tx.oncomplete = () => res(rq?.result);
+      tx.onerror = tx.onabort = () => res();
+    } catch { res(); }
+  });
+}
+const persist = () => { const j = JSON.stringify(S); store('readwrite', s => s.put(j, 'state')); };
+
+/* History */
+function commit() {
+  const j = JSON.stringify(S);
+  if (j !== hist[at]) { hist.length = at + 1; hist.push(j); at = hist.length - 1; persist(); }
+  sync();
+}
+function step(d) {
+  if (!hist[at + d]) return;
+  at += d; S = JSON.parse(hist[at]); sel = -1; moving = false;
+  persist(); layout();
+}
+
+/* Geometry */
+function dims(W) {
+  const g = S.gap / 100 * W, m = S.margin / 100 * W;
+  const tw = (W - 2 * m - g * (S.cols - 1)) / S.cols;
+  const H = S.ratio === 'tiles' ? tw * S.rows + g * (S.rows - 1) + 2 * m : W / +S.ratio;
+  return {W, H, g, m, tw, th: (H - 2 * m - g * (S.rows - 1)) / S.rows};
+}
+function rect(d, i) {
+  const c = i % S.cols, r = Math.floor(i / S.cols);
+  const x = Math.round(d.m + c * (d.tw + d.g)), y = Math.round(d.m + r * (d.th + d.g));
+  return {x, y, w: Math.round(d.m + c * (d.tw + d.g) + d.tw) - x, h: Math.round(d.m + r * (d.th + d.g) + d.th) - y};
+}
+function placed(t, w, h) {
+  const im = images.get(t.id), odd = t.r % 2;
+  const iw = odd ? im.height : im.width, ih = odd ? im.width : im.height;
+  const s = Math.max(w / iw, h / ih) * t.z;
+  return {im, s, pw: iw * s, ph: ih * s};
+}
+function fit(t, w, h) {
+  const {pw, ph} = placed(t, w, h), a = Math.min(.5, w / pw / 2), b = Math.min(.5, h / ph / 2);
+  t.x = clamp(t.x, a, 1 - a); t.y = clamp(t.y, b, 1 - b);
+}
+
+/* Drawing, shared by the preview and the saved image */
+function paint(cv, W, opts) {
+  const d = dims(W), c = cv.getContext('2d', opts);
+  cv.width = Math.round(W); cv.height = Math.round(d.H);
+  c.fillStyle = S.bg; c.fillRect(0, 0, cv.width, cv.height);
+  c.imageSmoothingQuality = 'high';
+  visible().forEach((t, i) => {
+    if (!t || !images.has(t.id)) return;
+    const {x, y, w, h} = rect(d, i), u = {...t};
+    fit(u, w, h);
+    const {im, s, pw, ph} = placed(u, w, h);
+    c.save(); c.beginPath(); roundPath(c, x, y, w, h, S.radius / 100 * Math.min(w, h)); c.clip();
+    c.translate(x + w / 2 + (.5 - u.x) * pw, y + h / 2 + (.5 - u.y) * ph);
+    c.rotate(u.r * Math.PI / 2); c.scale(s, s);
+    c.drawImage(im, -im.width / 2, -im.height / 2);
+    c.restore();
+  });
+}
+function roundPath(c, x, y, w, h, r) {
+  if (!r) return c.rect(x, y, w, h);
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+
+let cssW = 300, frame = 0;
+const draw = () => { frame ||= requestAnimationFrame(() => { frame = 0; paint($('view'), cssW * Math.min(devicePixelRatio || 1, 3)); }); };
+
+function layout() {
+  const box = $('stage').getBoundingClientRect(), unit = dims(1000);
+  cssW = Math.max(80, Math.min(box.width - 32, (box.height - 20) * 1000 / unit.H, 1100));
+  const d = dims(cssW);
+  $('sheet').style.width = cssW + 'px'; $('sheet').style.height = d.H + 'px';
+  const host = $('tiles');
+  while (host.children.length > count()) host.lastChild.remove();
+  while (host.children.length < count()) host.append(document.createElement('button'));
+  [...host.children].forEach((b, i) => {
+    const r = rect(d, i);
+    b.dataset.i = i;
+    Object.assign(b.style, {left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px',
+      borderRadius: S.radius / 100 * Math.min(r.w, r.h) + 'px'});
+  });
+  sync(); draw();
+}
+
+/* Controls reflect state */
+BGS.forEach(([n, c]) => {
+  const b = document.createElement('button');
+  b.className = 'sw'; b.style.background = c; b.dataset.c = c; b.setAttribute('aria-label', n);
+  b.onclick = () => { S.bg = c; commit(); draw(); };
+  $('bgs').append(b);
+});
+$('bgs').insertAdjacentHTML('beforeend', '<input type="color" id="bg" aria-label="Custom background colour">');
+
+function sync() {
+  const v = visible(), t = v[sel];
+  if (!t) { sel = -1; moving = false; }
+  [...$('tiles').children].forEach((b, i) => {
+    b.className = (v[i] ? 'full' : 'empty') + (i === sel ? ' sel' : '');
+    b.style.background = v[i] ? '' : PINKS[i % PINKS.length];
+    b.setAttribute('aria-label', (v[i] ? 'Photo ' : 'Add a photo to tile ') + (i + 1));
+    b.setAttribute('aria-pressed', i === sel);
+  });
+  $('tiles').classList.toggle('moving', moving);
+  $('gridTools').hidden = !!t; $('photoTools').hidden = !t;
+  if (t) {
+    $('zoom').value = t.z;
+    $('hint').textContent = moving ? 'Tap the tile to swap with.' : 'Drag the photo to position it. Pinch or scroll to zoom.';
+    $('move').textContent = moving ? 'Cancel swap' : 'Swap places';
+  }
+  $('colsOut').textContent = S.cols + (S.cols > 1 ? ' columns' : ' column');
+  $('rowsOut').textContent = S.rows + (S.rows > 1 ? ' rows' : ' row');
+  for (const k of ['cols', 'rows']) { $(k + 'Down').disabled = S[k] <= 1; $(k + 'Up').disabled = S[k] >= MAX; }
+  for (const k of ['gap', 'margin', 'radius', 'ratio', 'bg']) $(k).value = S[k];
+  document.querySelectorAll('.sw').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === S.bg));
+  const n = v.filter(Boolean).length;
+  $('undo').disabled = at < 1; $('redo').disabled = at >= hist.length - 1;
+  $('export').disabled = $('clear').disabled = !n; $('shuffle').disabled = n < 2;
+}
+let msgT;
+function say(text) {
+  $('msg').textContent = text; $('msg').hidden = false;
+  clearTimeout(msgT); msgT = setTimeout(() => $('msg').hidden = true, 3500);
+}
+
+/* Photos in */
+async function decode(blob) {
+  try { return await createImageBitmap(blob, {imageOrientation: 'from-image'}); }
+  catch {
+    const url = URL.createObjectURL(blob);
+    try { const im = new Image(); im.src = url; await im.decode(); return im; }
+    finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+  }
+}
+async function intake(file) {
+  const src = await decode(file), w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+  const k = Math.min(1, SOURCE_PX / Math.max(w, h)), cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+  const c = cv.getContext('2d', {willReadFrequently: true}); c.imageSmoothingQuality = 'high';
+  c.drawImage(src, 0, 0, cv.width, cv.height); src.close?.();
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  images.set(id, await createImageBitmap(cv).catch(() => cv));
+  const alpha = /png|webp|gif/.test(file.type);
+  cv.toBlob(b => b && store('readwrite', s => s.put(b, 'img:' + id)), alpha ? 'image/png' : 'image/jpeg', .92);
+  return {id, x: .5, y: .5, z: 1, r: 0};
+}
+async function addFiles(list, first = -1) {
+  const files = [...list].filter(f => f.type.startsWith('image/') || !f.type);
+  if (!files.length) return say('Those files aren’t photos.');
+  say(files.length > 1 ? `Adding ${files.length} photos…` : 'Adding photo…');
+  let bad = 0, extra = 0, last = -1;
+  for (const f of files) {
+    let slot = first; first = -1;
+    if (slot < 0) slot = visible().indexOf(null);
+    if (slot < 0) { extra++; continue; }
+    try { S.tiles[slot] = await intake(f); last = slot; draw(); } catch { bad++; if (slot >= 0 && last < 0) first = S.tiles[slot] ? -1 : slot; }
+  }
+  for (let i = 0; i < S.tiles.length; i++) S.tiles[i] ||= null;
+  if (last >= 0) commit();
+  draw();
+  const notes = [];
+  if (bad) notes.push(`${bad} couldn’t be opened in this browser.`);
+  if (extra) notes.push(`${extra} didn’t fit. Add a row or column for more.`);
+  if (notes.length) say(notes.join(' ')); else $('msg').hidden = true;
+}
+function pick(i) { target = i; $('file').multiple = i < 0 || !S.tiles[i]; $('file').value = ''; $('file').click(); }
+$('file').onchange = e => addFiles(e.target.files, target);
+addEventListener('paste', e => { if (e.clipboardData?.files.length) addFiles(e.clipboardData.files, sel); });
+const tileAt = e => { const b = e.target.closest?.('#tiles button'); return b ? +b.dataset.i : -1; };
+const mark = i => [...$('tiles').children].forEach((b, n) => b.classList.toggle('over', n === i));
+addEventListener('dragover', e => { e.preventDefault(); mark(tileAt(e)); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) mark(-1); });
+addEventListener('drop', e => { e.preventDefault(); mark(-1); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files, tileAt(e)); });
+
+/* Cropping gestures */
+const pts = new Map();
+let g = null;
+function shift(t, dx, dy) {
+  const {w, h} = rect(dims(cssW), sel), p = placed(t, w, h);
+  t.x -= dx / p.pw; t.y -= dy / p.ph; fit(t, w, h); draw();
+}
+function zoomTo(t, z, px = 0, py = 0) {
+  const {w, h} = rect(dims(cssW), sel), a = placed(t, w, h);
+  t.z = clamp(z, 1, 5);
+  const b = placed(t, w, h);
+  t.x += px / a.pw - px / b.pw; t.y += py / a.ph - py / b.ph;
+  fit(t, w, h); $('zoom').value = t.z; draw();
+}
+function fromCentre(x, y) {
+  const r = $('tiles').children[sel].getBoundingClientRect();
+  return [x - r.left - r.width / 2, y - r.top - r.height / 2];
+}
+const mid = () => { const [a, b] = [...pts.values()]; return b ? {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y)} : {x: a.x, y: a.y, d: 0}; };
+
+$('stage').addEventListener('pointerdown', e => {
+  if (e.button || pts.size > 1) return;
+  pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if (pts.size === 1) {
+    const i = tileAt(e);
+    g = {i, was: sel === i, moved: false, sx: e.clientX, sy: e.clientY};
+    if (!moving && S.tiles[i] && !g.was) { sel = i; sync(); }
+  } else if (g) g.moved = true;
+  if (g) g.m = mid();
+});
+addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId) || !g) return;
+  pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < 6) return;
+  g.moved = true;
+  const t = S.tiles[sel], m = mid();
+  if (t && !moving && (pts.size > 1 || g.i === sel)) {
+    shift(t, m.x - g.m.x, m.y - g.m.y);
+    if (m.d && g.m.d) zoomTo(t, t.z * m.d / g.m.d, ...fromCentre(m.x, m.y));
+  }
+  g.m = m;
+});
+const release = e => {
+  if (!pts.delete(e.pointerId) || !g) return;
+  if (pts.size) g.m = mid();
+  else if (g.moved && sel >= 0) commit();
+};
+addEventListener('pointerup', release);
+addEventListener('pointercancel', release);
+
+$('stage').addEventListener('click', e => {
+  const i = tileAt(e), key = e.detail === 0, tap = g;
+  g = null;
+  if (tap?.moved && !key) return;
+  if (i < 0) { sel = -1; moving = false; return sync(); }
+  if (moving) {
+    if (i !== sel) { [S.tiles[sel], S.tiles[i]] = [S.tiles[i] || null, S.tiles[sel]]; for (let n = 0; n < S.tiles.length; n++) S.tiles[n] ||= null; sel = i; }
+    moving = false; commit(); return draw();
+  }
+  if (!S.tiles[i]) return pick(i);
+  if (key) sel = sel === i ? -1 : i;
+  else if (tap?.was) sel = -1;
+  sync();
+});
+let wheelT;
+$('stage').addEventListener('wheel', e => {
+  const t = S.tiles[sel];
+  if (!t || tileAt(e) !== sel) return;
+  e.preventDefault();
+  zoomTo(t, t.z * Math.exp(-e.deltaY * .0015), ...fromCentre(e.clientX, e.clientY));
+  clearTimeout(wheelT); wheelT = setTimeout(commit, 300);
+}, {passive: false});
+addEventListener('keydown', e => {
+  if ($('dlg').open) return;
+  if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); return step(e.key.toLowerCase() === 'y' || e.shiftKey ? 1 : -1); }
+  const t = S.tiles[sel];
+  if (!t || /INPUT|SELECT/.test(e.target.tagName)) return;
+  const pan = {ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10]}[e.key];
+  if (pan) shift(t, ...pan);
+  else if (e.key === '+' || e.key === '=') zoomTo(t, t.z * 1.1);
+  else if (e.key === '-') zoomTo(t, t.z / 1.1);
+  else if (e.key === 'Delete' || e.key === 'Backspace') return $('remove').click();
+  else if (e.key === 'Escape') { sel = -1; return sync(); }
+  else return;
+  e.preventDefault(); commit();
+});
+
+/* Buttons and sliders */
+$('undo').onclick = () => step(-1);
+$('redo').onclick = () => step(1);
+$('add').onclick = () => visible().includes(null) ? pick(-1) : say('Every tile is full. Add a row or column for more.');
+for (const k of ['cols', 'rows']) for (const [n, d] of [['Down', -1], ['Up', 1]]) $(k + n).onclick = () => {
+  S[k] = clamp(S[k] + d, 1, MAX); commit(); layout();
+  const hid = S.tiles.slice(count()).filter(Boolean).length;
+  if (d < 0 && hid) say(`${hid} ${hid > 1 ? 'photos are' : 'photo is'} hidden until you add tiles back.`);
+};
+for (const k of ['gap', 'margin', 'radius']) {
+  $(k).oninput = e => { S[k] = +e.target.value; layout(); };
+  $(k).onchange = commit;
+}
+$('ratio').onchange = e => { S.ratio = e.target.value; commit(); layout(); };
+$('bg').oninput = e => { S.bg = e.target.value; draw(); };
+$('bg').onchange = commit;
+$('shuffle').onclick = () => {
+  const n = count(), a = visible().filter(Boolean), rest = S.tiles.slice(n);
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  S.tiles = [...visible().map(t => t && a.pop()), ...rest]; commit(); draw();
+};
+$('clear').onclick = () => { S.tiles = []; commit(); draw(); say('Photos removed. Undo brings them back.'); };
+$('zoom').oninput = e => zoomTo(S.tiles[sel], +e.target.value);
+$('zoom').onchange = commit;
+$('move').onclick = () => { moving = !moving; sync(); };
+$('rotate').onclick = () => { const t = S.tiles[sel]; [t.x, t.y, t.r] = [1 - t.y, t.x, (t.r + 1) % 4]; commit(); draw(); };
+$('replace').onclick = () => pick(sel);
+$('remove').onclick = () => { S.tiles[sel] = null; sel = -1; commit(); draw(); };
+$('done').onclick = () => { sel = -1; moving = false; sync(); };
+
+/* Saving */
+let blob = null, outUrl = '', job = 0, building = null, about = '', busy = false;
+function info() {
+  const n = visible().filter(t => !t).length;
+  $('outInfo').textContent = [about, n ? `${n} empty ${n > 1 ? 'tiles are' : 'tile is'} left blank.` : ''].filter(Boolean).join(' ');
+}
+/* Encodes with toBlob, then with toDataURL if toBlob gives nothing within 6 seconds */
+async function encode(cv, type) {
+  const b = await new Promise(res => {
+    setTimeout(res, 6000, null);
+    try { cv.toBlob(res, type, .93); } catch { res(null); }
+  });
+  if (b?.size) return b;
+  const [head, data] = cv.toDataURL(type, .93).split(',');
+  if (!data) return null;
+  return new Blob([Uint8Array.from(atob(data), ch => ch.charCodeAt(0))], {type: head.slice(5, head.indexOf(';'))});
+}
+async function build() {
+  const me = ++job, type = $('fmt').value, want = +$('size').value;
+  blob = null; $('outInfo').textContent = 'Preparing your image…';
+  await new Promise(r => setTimeout(r, 30));
+  for (const W of [want, ...[3000, 1920, 1080].filter(n => n < want)]) {
+    let b = null;
+    const H = dims(W).H, cv = document.createElement('canvas');
+    try { paint(cv, H > 4096 ? W * 4096 / H : W, {willReadFrequently: true}); b = await encode(cv, type); }
+    catch (e) { console.error(e); }
+    if (me !== job) return;
+    if (!b) continue;
+    blob = b; URL.revokeObjectURL(outUrl); $('out').src = outUrl = URL.createObjectURL(b);
+    about = `${cv.width} × ${cv.height} px, ${(b.size / 1048576).toFixed(1)} MB.` + (W < want ? ' This is the largest size this device could make.' : '');
+    return info();
+  }
+  $('outInfo').textContent = 'This device couldn’t create the image. Reload the page and try again; your collage will still be here.';
+}
+const rebuild = () => building = build();
+$('export').onclick = () => { sel = -1; moving = false; sync(); $('dlg').showModal(); rebuild(); };
+$('size').onchange = $('fmt').onchange = rebuild;
+$('close').onclick = () => $('dlg').close();
+$('save').onclick = async () => {
+  if (busy) return;
+  busy = true;
+  try {
+    for (let b; !blob && b !== building;) { b = building; await b; }
+    if (!blob) { rebuild(); return; }
+    const n = new Date(), p = v => String(v).padStart(2, '0');
+    const filename = `collage-${n.getFullYear()}-${p(n.getMonth() + 1)}-${p(n.getDate())}.${blob.type === 'image/png' ? 'png' : 'jpg'}`;
+    const a = document.createElement('a');
+    a.href = outUrl; a.download = filename;
+    document.body.append(a); a.click(); a.remove();
+    $('outInfo').textContent = 'Sent to your downloads.';
+  } catch (e) {
+    $('outInfo').textContent = `The image wasn’t saved (${e?.message || 'unknown error'}). Try again, or press and hold the image.`;
+  } finally { busy = false; }
+};
+
+/* Start */
+const ro = new ResizeObserver(layout);
+(async () => {
+  layout();
+  const raw = await store('readonly', s => s.get('state'));
+  if (raw && !hist.length) {
+    try {
+      const saved = {...blank(), ...JSON.parse(raw)};
+      saved.tiles = await Promise.all(saved.tiles.map(async t => {
+        if (!t) return null;
+        try { images.set(t.id, await decode(await store('readonly', s => s.get('img:' + t.id)))); return t; } catch { return null; }
+      }));
+      saved.tiles = saved.tiles.map((t, i) => t || S.tiles[i] || null);
+      S = saved;
+    } catch {}
+  }
+  const keep = new Set(S.tiles.filter(Boolean).map(t => 'img:' + t.id));
+  const keys = await store('readonly', s => s.getAllKeys()) || [];
+  store('readwrite', s => { keys.forEach(k => { if (k !== 'state' && !keep.has(k) && !images.has(k.slice(4))) s.delete(k); }); });
+  if (!hist.length) { hist = [JSON.stringify(S)]; at = 0; }
+  layout(); ro.observe($('stage'));
+})();
+}
+</script>
+</body>
+</html>

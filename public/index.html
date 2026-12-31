@@ -60,13 +60,18 @@ header .ic{width:44px;padding:0;display:grid;place-items:center;background:var(-
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .row.two>*{flex:1 1 130px}
 .step{display:flex;align-items:center;justify-content:space-between;background:var(--soft);border-radius:12px}
-.step button{width:44px;padding:0;font-size:22px;flex:none}
-.step output{text-align:center;white-space:nowrap}
+.step button{width:40px;padding:0;font-size:22px;flex:none}
+.step output{text-align:center;white-space:nowrap;font-size:15px}
 .sl{display:grid;grid-template-columns:84px 1fr;align-items:center;gap:10px}
 input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--hot);cursor:pointer}
 .sl select{width:100%}
 .sw{width:44px;padding:0;border:2px solid light-dark(#0003,#fff5);border-radius:50%}
 .sw[aria-pressed=true]{outline:3px solid var(--hot);outline-offset:2px}
+#panel .num{grid-template-columns:64px minmax(0,1fr) 60px 44px;gap:8px}
+input[type=number]{width:100%;height:44px;border:0;border-radius:12px;background:var(--soft);text-align:center;padding:0 4px;appearance:textfield;-moz-appearance:textfield}
+input[type=number]::-webkit-inner-spin-button{display:none}
+.reset{padding:0;display:grid;place-items:center}
+.reset svg{width:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 input[type=color]{width:64px;height:44px;border:0;border-radius:12px;background:var(--soft);padding:6px;cursor:pointer}
 #panel p{margin:0;font-size:15px}
 @media(min-width:760px){#panel{border-radius:20px 0 0 0;padding:22px}}
@@ -80,9 +85,15 @@ input[type=color]{width:64px;height:44px;border:0;border-radius:12px;background:
     </div>
     <label class="sl">Shape<select id="ratio">
       <option value="tiles">Square tiles</option><option value="1">Square, 1:1</option><option value="0.8">Portrait, 4:5</option><option value="0.5625">Story, 9:16</option><option value="1.5">Landscape, 3:2</option></select></label>
-    <label class="sl">Spacing<input type="range" id="gap" min="0" max="6" step="0.1"></label>
-    <label class="sl">Border<input type="range" id="margin" min="0" max="10" step="0.1"></label>
-    <label class="sl">Corners<input type="range" id="radius" min="0" max="50" step="1"></label>
+    <div class="sl num"><label for="gap">Spacing</label><input type="range" id="gap" min="0" max="6" step="0.1">
+      <input type="number" id="gapNum" min="0" max="6" step="0.1" inputmode="decimal" aria-label="Spacing, percent of collage width">
+      <button class="reset" id="gapReset" aria-label="Reset spacing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10a8 8 0 1 1-.5 4"/></svg></button></div>
+    <div class="sl num"><label for="margin">Border</label><input type="range" id="margin" min="0" max="10" step="0.1">
+      <input type="number" id="marginNum" min="0" max="10" step="0.1" inputmode="decimal" aria-label="Border, percent of collage width">
+      <button class="reset" id="marginReset" aria-label="Reset border"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10a8 8 0 1 1-.5 4"/></svg></button></div>
+    <div class="sl num"><label for="radius">Corners</label><input type="range" id="radius" min="0" max="50" step="1">
+      <input type="number" id="radiusNum" min="0" max="50" step="1" inputmode="decimal" aria-label="Corners, percent of tile size">
+      <button class="reset" id="radiusReset" aria-label="Reset corners"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.5 10a8 8 0 1 1-.5 4"/></svg></button></div>
     <div class="row" id="bgs" role="group" aria-label="Background colour"><span style="width:100%">Background</span></div>
     <div class="row two"><button id="shuffle">Shuffle photos</button><button id="clear">Remove all</button></div>
     <p>Your photos stay in this browser and aren’t uploaded.</p>
@@ -260,6 +271,10 @@ function sync() {
   $('rowsOut').textContent = S.rows + (S.rows > 1 ? ' rows' : ' row');
   for (const k of ['cols', 'rows']) { $(k + 'Down').disabled = S[k] <= 1; $(k + 'Up').disabled = S[k] >= MAX; }
   for (const k of ['gap', 'margin', 'radius', 'ratio', 'bg']) $(k).value = S[k];
+  for (const k of ['gap', 'margin', 'radius']) {
+    if (document.activeElement !== $(k + 'Num')) $(k + 'Num').value = S[k];
+    $(k + 'Reset').disabled = S[k] === blank()[k];
+  }
   document.querySelectorAll('.sw').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === S.bg));
   const n = v.filter(Boolean).length;
   $('undo').disabled = at < 1; $('redo').disabled = at >= hist.length - 1;
@@ -419,6 +434,11 @@ for (const k of ['cols', 'rows']) for (const [n, d] of [['Down', -1], ['Up', 1]]
 for (const k of ['gap', 'margin', 'radius']) {
   $(k).oninput = e => { S[k] = +e.target.value; layout(); };
   $(k).onchange = commit;
+  const num = $(k + 'Num');
+  num.oninput = () => { if (num.value !== '') { S[k] = clamp(+num.value, 0, +num.max); layout(); } };
+  num.onchange = () => { commit(); num.value = S[k]; };
+  num.onkeydown = e => { if (e.key === 'Enter') num.blur(); };
+  $(k + 'Reset').onclick = () => { S[k] = blank()[k]; commit(); layout(); };
 }
 $('ratio').onchange = e => { S.ratio = e.target.value; commit(); layout(); };
 $('bg').oninput = e => { S.bg = e.target.value; draw(); };
